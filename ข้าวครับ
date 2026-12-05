@@ -1,0 +1,564 @@
+--[[
+    ข้าวครับ  |  Cosmic Orb UI
+    LocalScript / executor script สำหรับ Roblox
+]]
+
+local Players      = game:GetService("Players")
+local RunService   = game:GetService("RunService")
+local UIS          = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Workspace    = game:GetService("Workspace")
+
+local lp  = Players.LocalPlayer
+local cam = Workspace.CurrentCamera
+
+-- ล้างของเก่าถ้ารันซ้ำ
+if _G.KaoKrubCleanup then pcall(_G.KaoKrubCleanup) end
+
+local conns = {}
+local function bind(sig, fn)
+	local c = sig:Connect(fn)
+	table.insert(conns, c)
+	return c
+end
+
+------------------------------------------------------------------
+-- ค่าสี / ตัวช่วยสร้าง UI
+------------------------------------------------------------------
+local WHITE  = Color3.new(1, 1, 1)
+local PURPLE = Color3.fromRGB(170, 80, 255)
+local GREEN  = Color3.fromRGB(80, 255, 170)
+local FONT   = Enum.Font.GothamBold
+local FONT2  = Enum.Font.Gotham
+
+local function new(class, props)
+	local o = Instance.new(class)
+	local parent
+	for k, v in pairs(props) do
+		if k == "Parent" then parent = v else o[k] = v end
+	end
+	if parent then o.Parent = parent end
+	return o
+end
+
+local function corner(o, r)
+	return new("UICorner", { CornerRadius = (r == "full") and UDim.new(1, 0) or UDim.new(0, r), Parent = o })
+end
+
+local function strokeGrad(o, thick)
+	local s = new("UIStroke", { Color = WHITE, Thickness = thick or 2, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = o })
+	local g = new("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, PURPLE),
+			ColorSequenceKeypoint.new(0.5, GREEN),
+			ColorSequenceKeypoint.new(1, PURPLE),
+		}),
+		Parent = s,
+	})
+	return s, g
+end
+
+local function galaxyGrad(o, rot)
+	return new("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(8, 4, 30)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(48, 16, 100)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(6, 30, 72)),
+		}),
+		Rotation = rot or 60,
+		Parent = o,
+	})
+end
+
+------------------------------------------------------------------
+-- ScreenGui
+------------------------------------------------------------------
+local GUI_NAME = "KaoKrub_UI"
+local gui = new("ScreenGui", {
+	Name = GUI_NAME, ResetOnSpawn = false, IgnoreGuiInset = true,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 999,
+})
+local okParent = pcall(function()
+	gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+end)
+if not okParent or not gui.Parent then
+	gui.Parent = lp:WaitForChild("PlayerGui")
+end
+
+------------------------------------------------------------------
+-- สถานะของฟังก์ชันทั้งหมด
+------------------------------------------------------------------
+local S = {
+	fly = false, flySpeed = 60,
+	run = false, runSpeed = 60,
+	esp = false,
+	aimBody = false, aimHead = false, aimRadius = 150,
+	invis = false,
+	clickTp = false,
+	infJump = false,
+	highJump = false, jumpPower = 150,
+}
+
+local function getChar() return lp.Character end
+local function getHum()
+	local c = getChar()
+	return c and c:FindFirstChildOfClass("Humanoid")
+end
+local function getRoot()
+	local c = getChar()
+	return c and c:FindFirstChild("HumanoidRootPart")
+end
+
+------------------------------------------------------------------
+-- หน้าต่างหลัก
+------------------------------------------------------------------
+local vp = cam.ViewportSize
+local W = math.min(330, vp.X - 20)
+local H = math.min(450, vp.Y - 80)
+
+local win = new("Frame", {
+	Name = "Window", AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.5, 0), Size = UDim2.fromOffset(W, H),
+	BackgroundColor3 = WHITE, ClipsDescendants = true, Visible = false, Parent = gui,
+})
+corner(win, 22)
+galaxyGrad(win, 60)
+local winStroke, winStrokeGrad = strokeGrad(win, 2.5)
+
+-- เนบิวลา
+local nebulas = {}
+for i, col in ipairs({ Color3.fromRGB(150, 60, 255), Color3.fromRGB(40, 220, 160), Color3.fromRGB(60, 90, 255) }) do
+	local n = new("Frame", {
+		Size = UDim2.fromOffset(200, 200), BackgroundColor3 = col, BackgroundTransparency = 0.86,
+		Position = UDim2.fromOffset(math.random(-40, W - 120), math.random(-40, H - 120)),
+		ZIndex = 1, Parent = win,
+	})
+	corner(n, "full")
+	nebulas[i] = { f = n, ph = i * 2.1, bx = n.Position.X.Offset, by = n.Position.Y.Offset }
+end
+
+-- ดาวกระพริบ
+local stars = {}
+local function makeStars(parent, count, w, h)
+	local list = {}
+	for _ = 1, count do
+		local s = math.random(1, 3)
+		local f = new("Frame", {
+			Size = UDim2.fromOffset(s, s),
+			Position = UDim2.fromOffset(math.random(2, w - 4), math.random(2, h - 4)),
+			BackgroundColor3 = (math.random() > 0.5) and WHITE or Color3.fromRGB(190, 230, 255),
+			BorderSizePixel = 0, ZIndex = 2, Parent = parent,
+		})
+		corner(f, "full")
+		table.insert(list, { f = f, ph = math.random() * 6.28, sp = 1 + math.random() * 3 })
+	end
+	return list
+end
+stars = makeStars(win, 110, W, H)
+
+-- ดาวตกระยิบระยับ
+local function makeShooters(parent, w, h, count, zi)
+	local list = {}
+	local cols = { WHITE, Color3.fromRGB(190, 230, 255), GREEN, Color3.fromRGB(215, 160, 255) }
+	for _ = 1, count do
+		local col = cols[math.random(#cols)]
+		local len = math.random(50, 120)
+		local f = new("Frame", {
+			Size = UDim2.fromOffset(len, 2), AnchorPoint = Vector2.new(0.5, 0.5),
+			BackgroundColor3 = col, BorderSizePixel = 0, ZIndex = zi, Visible = false, Parent = parent,
+		})
+		new("UIGradient", {
+			Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 1),
+				NumberSequenceKeypoint.new(1, 0),
+			}),
+			Parent = f,
+		})
+		local glow = new("Frame", {
+			Size = UDim2.fromOffset(16, 16), AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = col,
+			BackgroundTransparency = 0.7, ZIndex = zi, Parent = f,
+		})
+		corner(glow, "full")
+		local head = new("Frame", {
+			Size = UDim2.fromOffset(6, 6), AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.new(1, 0, 0.5, 0), BackgroundColor3 = WHITE, ZIndex = zi, Parent = f,
+		})
+		corner(head, "full")
+		-- ประกายระยิบรอบหาง
+		local sparks = {}
+		for _ = 1, 6 do
+			local sp = new("Frame", {
+				Size = UDim2.fromOffset(3, 3), AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(math.random() * 0.95, 0, 0.5, math.random(-7, 7)),
+				BackgroundColor3 = WHITE, BorderSizePixel = 0, ZIndex = zi, Parent = f,
+			})
+			corner(sp, "full")
+			table.insert(sparks, { f = sp, ph = math.random() * 6.28 })
+		end
+		table.insert(list, { f = f, sparks = sparks, w = w, h = h, x = 0, y = 0, ang = 0, speed = 0, wait = math.random() * 3 })
+	end
+	return list
+end
+
+local function respawnShooter(s)
+	s.ang = math.rad(math.random(20, 65))
+	if math.random() > 0.5 then
+		s.x, s.y = math.random(-20, s.w), -30
+	else
+		s.x, s.y = -50, math.random(0, math.floor(s.h * 0.6))
+	end
+	s.speed = math.random(220, 520)
+	s.wait = math.random() * 2.5
+	s.f.Rotation = math.deg(s.ang)
+end
+
+local winShooters = makeShooters(win, W, H, 18, 3)
+for _, s in ipairs(winShooters) do respawnShooter(s) end
+
+-- หัวข้อ (ใช้ลากหน้าต่าง)
+local header = new("Frame", {
+	Size = UDim2.fromOffset(W, 44), BackgroundTransparency = 1, ZIndex = 5, Parent = win,
+})
+new("TextLabel", {
+	Size = UDim2.new(1, -60, 1, 0), Position = UDim2.fromOffset(14, 0), BackgroundTransparency = 1,
+	Text = "✦ ข้าวครับ ✦", Font = FONT, TextSize = 20, TextColor3 = WHITE,
+	TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 6, Parent = header,
+})
+local closeBtn = new("TextButton", {
+	Size = UDim2.fromOffset(30, 30), Position = UDim2.new(1, -40, 0, 7),
+	BackgroundColor3 = Color3.fromRGB(60, 30, 120), BackgroundTransparency = 0.3,
+	Text = "—", Font = FONT, TextSize = 16, TextColor3 = WHITE, ZIndex = 7, Parent = header,
+})
+corner(closeBtn, "full")
+
+local scroll = new("ScrollingFrame", {
+	Position = UDim2.fromOffset(8, 48), Size = UDim2.fromOffset(W - 16, H - 56),
+	BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3,
+	ScrollBarImageColor3 = GREEN, CanvasSize = UDim2.new(),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 5, Parent = win,
+})
+new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = scroll })
+new("UIPadding", { PaddingBottom = UDim.new(0, 10), PaddingRight = UDim.new(0, 4), Parent = scroll })
+
+local order = 0
+local function nextOrder() order += 1; return order end
+
+local function section(text)
+	new("TextLabel", {
+		Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1, Text = text,
+		Font = FONT, TextSize = 15, TextColor3 = GREEN, TextXAlignment = Enum.TextXAlignment.Left,
+		LayoutOrder = nextOrder(), ZIndex = 6, Parent = scroll,
+	})
+end
+
+local function card(height)
+	local c = new("Frame", {
+		Size = UDim2.new(1, 0, 0, height), BackgroundColor3 = Color3.fromRGB(14, 9, 40),
+		BackgroundTransparency = 0.35, LayoutOrder = nextOrder(), ZIndex = 5, Parent = scroll,
+	})
+	corner(c, 12)
+	new("UIStroke", { Color = PURPLE, Transparency = 0.6, Thickness = 1, Parent = c })
+	return c
+end
+
+------------------------------------------------------------------
+-- สวิตช์ เปิด/ปิด
+------------------------------------------------------------------
+local ON_COL, OFF_COL = Color3.fromRGB(90, 220, 150), Color3.fromRGB(55, 42, 100)
+
+local function makeSwitch(parent, default, cb)
+	local state = default
+	local btn = new("TextButton", {
+		Size = UDim2.fromOffset(46, 24), BackgroundColor3 = OFF_COL, Text = "",
+		AutoButtonColor = false, ZIndex = 6, Parent = parent,
+	})
+	corner(btn, "full")
+	local knob = new("Frame", {
+		Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(3, 3),
+		BackgroundColor3 = WHITE, ZIndex = 7, Parent = btn,
+	})
+	corner(knob, "full")
+
+	local obj = { btn = btn }
+	local function render(animate)
+		local col = state and ON_COL or OFF_COL
+		local pos = UDim2.fromOffset(state and 25 or 3, 3)
+		if animate then
+			TweenService:Create(btn, TweenInfo.new(0.18), { BackgroundColor3 = col }):Play()
+			TweenService:Create(knob, TweenInfo.new(0.18), { Position = pos }):Play()
+		else
+			btn.BackgroundColor3 = col
+			knob.Position = pos
+		end
+	end
+	function obj.set(v, silent)
+		state = v and true or false
+		render(true)
+		if not silent and cb then cb(state) end
+	end
+	function obj.get() return state end
+	bind(btn.Activated, function() obj.set(not state) end)
+	render(false)
+	return obj
+end
+
+local function toggleRow(text, cb)
+	local c = card(40)
+	new("TextLabel", {
+		Size = UDim2.new(1, -70, 1, 0), Position = UDim2.fromOffset(12, 0), BackgroundTransparency = 1,
+		Text = text, Font = FONT2, TextSize = 15, TextColor3 = WHITE,
+		TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 6, Parent = c,
+	})
+	local sw = makeSwitch(c, false, cb)
+	sw.btn.AnchorPoint = Vector2.new(1, 0.5)
+	sw.btn.Position = UDim2.new(1, -12, 0.5, 0)
+	return sw
+end
+
+------------------------------------------------------------------
+-- สไลเดอร์
+------------------------------------------------------------------
+local function sliderRow(text, min, max, def, cb)
+	local c = card(56)
+	new("TextLabel", {
+		Size = UDim2.new(1, -90, 0, 20), Position = UDim2.fromOffset(12, 6), BackgroundTransparency = 1,
+		Text = text, Font = FONT2, TextSize = 14, TextColor3 = WHITE,
+		TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 6, Parent = c,
+	})
+	local valLbl = new("TextLabel", {
+		Size = UDim2.fromOffset(70, 20), Position = UDim2.new(1, -82, 0, 6), BackgroundTransparency = 1,
+		Text = tostring(def), Font = FONT, TextSize = 14, TextColor3 = GREEN,
+		TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 6, Parent = c,
+	})
+	local track = new("Frame", {
+		Position = UDim2.new(0, 14, 0, 38), Size = UDim2.new(1, -28, 0, 6),
+		BackgroundColor3 = Color3.fromRGB(40, 30, 80), ZIndex = 6, Parent = c,
+	})
+	corner(track, "full")
+	local fill = new("Frame", {
+		Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = WHITE, ZIndex = 7, Parent = track,
+	})
+	corner(fill, "full")
+	new("UIGradient", {
+		Color = ColorSequence.new(PURPLE, GREEN), Parent = fill,
+	})
+	local knob = new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(16, 16),
+		Position = UDim2.new(0, 0, 0.5, 0), BackgroundColor3 = WHITE, ZIndex = 8, Parent = track,
+	})
+	corner(knob, "full")
+	new("UIStroke", { Color = GREEN, Thickness = 2, Parent = knob })
+	local hit = new("TextButton", {
+		Position = UDim2.new(0, 6, 0, 26), Size = UDim2.new(1, -12, 0, 30),
+		BackgroundTransparency = 1, Text = "", ZIndex = 9, Parent = c,
+	})
+
+	local function apply(a)
+		a = math.clamp(a, 0, 1)
+		local v = math.floor(min + (max - min) * a + 0.5)
+		fill.Size = UDim2.new(a, 0, 1, 0)
+		knob.Position = UDim2.new(a, 0, 0.5, 0)
+		valLbl.Text = tostring(v)
+		cb(v)
+	end
+	apply((def - min) / (max - min))
+
+	local dragging = false
+	local function fromX(x)
+		apply((x - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1))
+	end
+	bind(hit.InputBegan, function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			scroll.ScrollingEnabled = false
+			fromX(i.Position.X)
+		end
+	end)
+	bind(UIS.InputChanged, function(i)
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			fromX(i.Position.X)
+		end
+	end)
+	bind(UIS.InputEnded, function(i)
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
+			dragging = false
+			scroll.ScrollingEnabled = true
+		end
+	end)
+end
+
+------------------------------------------------------------------
+-- ตัวเลือกผู้เล่น (พิมพ์ชื่อ + รายชื่อที่สแกนจากเซิร์ฟ)
+------------------------------------------------------------------
+local pickers = {}
+
+local function makePicker(onPick)
+	local c = card(160)
+	local box = new("TextBox", {
+		Size = UDim2.new(1, -58, 0, 28), Position = UDim2.fromOffset(10, 8),
+		BackgroundColor3 = Color3.fromRGB(10, 6, 30), BackgroundTransparency = 0.2,
+		TextColor3 = WHITE, PlaceholderText = "พิมพ์ชื่อ / เลือกจากรายชื่อ",
+		PlaceholderColor3 = Color3.fromRGB(150, 140, 190), Font = FONT2, TextSize = 14,
+		ClearTextOnFocus = false, Text = "", ZIndex = 6, Parent = c,
+	})
+	corner(box, 8)
+	local clr = new("TextButton", {
+		Size = UDim2.fromOffset(38, 28), Position = UDim2.new(1, -48, 0, 8),
+		BackgroundColor3 = Color3.fromRGB(90, 40, 160), Text = "ล้าง", Font = FONT, TextSize = 13,
+		TextColor3 = WHITE, ZIndex = 6, Parent = c,
+	})
+	corner(clr, 8)
+	local list = new("ScrollingFrame", {
+		Position = UDim2.fromOffset(10, 42), Size = UDim2.new(1, -20, 1, -50),
+		BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3,
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ZIndex = 6, Parent = c,
+	})
+	new("UIListLayout", { Padding = UDim.new(0, 3), Parent = list })
+
+	local P = {}
+	function P.hasText() return box.Text ~= "" end
+	function P.clear() box.Text = "" end
+	function P.get()
+		local t = string.lower(box.Text)
+		if t == "" then return nil end
+		local partial
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= lp and p.Parent == Players then
+				local n, d = string.lower(p.Name), string.lower(p.DisplayName)
+				if n == t or d == t then return p end
+				if not partial and (n:find(t, 1, true) or d:find(t, 1, true)) then partial = p end
+			end
+		end
+		return partial
+	end
+	function P.refresh()
+		for _, ch in ipairs(list:GetChildren()) do
+			if ch:IsA("TextButton") then ch:Destroy() end
+		end
+		local t = string.lower(box.Text)
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= lp and p.Parent == Players then
+				local n, d = string.lower(p.Name), string.lower(p.DisplayName)
+				if t == "" or n:find(t, 1, true) or d:find(t, 1, true) then
+					local b = new("TextButton", {
+						Size = UDim2.new(1, -6, 0, 26), BackgroundColor3 = Color3.fromRGB(40, 22, 90),
+						BackgroundTransparency = 0.3, Text = p.DisplayName .. "  (@" .. p.Name .. ")",
+						Font = FONT2, TextSize = 13, TextColor3 = WHITE, TextTruncate = Enum.TextTruncate.AtEnd,
+						ZIndex = 7, Parent = list,
+					})
+					corner(b, 8)
+					b.Activated:Connect(function() box.Text = p.Name if onPick then onPick(p) end end)
+				end
+			end
+		end
+	end
+	bind(box:GetPropertyChangedSignal("Text"), P.refresh)
+	bind(clr.Activated, function() box.Text = "" end)
+	table.insert(pickers, P)
+	P.refresh()
+	return P
+end
+
+local function refreshPickers()
+	for _, P in ipairs(pickers) do P.refresh() end
+end
+bind(Players.PlayerAdded, function() task.wait(0.2) refreshPickers() end)
+bind(Players.PlayerRemoving, function() task.defer(refreshPickers) task.delay(0.5, refreshPickers) end)
+-- สแกนรายชื่อซ้ำทุก 2 วินาที (ใครเข้า/ออกจะอัปเดตเอง)
+task.spawn(function()
+	while gui.Parent do
+		task.wait(2)
+		refreshPickers()
+	end
+end)
+
+------------------------------------------------------------------
+-- ลูกจักรวาล (ปุ่มกลมตอนปิดหน้าต่าง)
+------------------------------------------------------------------
+local ORB = 64
+local orb = new("Frame", {
+	Name = "Orb", Size = UDim2.fromOffset(ORB, ORB), Position = UDim2.fromOffset(24, 140),
+	BackgroundColor3 = WHITE, Parent = gui,
+})
+corner(orb, "full")
+local orbGrad = new("UIGradient", {
+	Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(150, 60, 255)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(20, 10, 70)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(40, 230, 170)),
+	}),
+	Rotation = 45, Parent = orb,
+})
+local orbStroke, orbStrokeGrad = strokeGrad(orb, 2.5)
+local orbGloss = new("Frame", {
+	Size = UDim2.fromOffset(26, 16), Position = UDim2.fromOffset(10, 6),
+	BackgroundColor3 = WHITE, BackgroundTransparency = 0.82, Rotation = -25, ZIndex = 2, Parent = orb,
+})
+corner(orbGloss, "full")
+local orbStarsList = makeStars(orb, 9, ORB, ORB)
+local orbIcon = new("TextLabel", {
+	Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "⭐", TextSize = 28,
+	Font = FONT, TextColor3 = WHITE, ZIndex = 4, Parent = orb,
+})
+for _, s in ipairs(orbStarsList) do s.f.ZIndex = 3 end
+
+-- โลกใบเล็กลอยรอบขอบ
+local earth = new("TextLabel", {
+	Size = UDim2.fromOffset(26, 26), AnchorPoint = Vector2.new(0.5, 0.5),
+	BackgroundTransparency = 1, Text = "🌍", TextSize = 20, Font = FONT, ZIndex = 20, Parent = gui,
+})
+
+------------------------------------------------------------------
+-- เปิด/ปิดหน้าต่าง
+------------------------------------------------------------------
+local function clampOrb(x, y)
+	local v = cam.ViewportSize
+	return math.clamp(x, 4, v.X - ORB - 4), math.clamp(y, 4, v.Y - ORB - 4)
+end
+
+local winOpen = false
+local function openWindow(open)
+	winOpen = open
+	if open then
+		orb.Visible = false
+		win.Size = UDim2.fromOffset(44, 44)
+		win.Visible = true
+		TweenService:Create(win, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+			{ Size = UDim2.fromOffset(W, H) }):Play()
+	else
+		local c = win.AbsolutePosition + win.AbsoluteSize / 2
+		local x, y = clampOrb(c.X - ORB / 2, c.Y - ORB / 2)
+		orb.Position = UDim2.fromOffset(x, y)
+		local t = TweenService:Create(win, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In),
+			{ Size = UDim2.fromOffset(44, 44) })
+		t:Play()
+		t.Completed:Wait()
+		if not winOpen then
+			win.Visible = false
+			orb.Visible = true
+		end
+	end
+end
+bind(closeBtn.Activated, function() task.spawn(openWindow, false) end)
+
+-- ลากลูกจักรวาล + กดเพื่อเปิด
+do
+	local dragging, moved, dStart, sPos = false, false, nil, nil
+	bind(orb.InputBegan, function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging, moved, dStart, sPos = true, false, i.Position, orb.Position
+		end
+	end)
+	bind(UIS.InputChanged, function(i)
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			local d = i.Position - dStart
+			if d.Magnitude > 6 then moved = true end
+			if moved then
+				local x, y = clampOrb(sPos.X.Offset + d.X, sPos.Y.Offset + d.Y)
+				orb.Position = UDim2.fromOffset(x, y)
+			end
+		end
+	end)
+	bind(UIS.InputEnded, function(i)
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
